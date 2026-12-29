@@ -53,10 +53,12 @@ const envSchema = z.object({
     RAZORPAY_WEBHOOK_SECRET: z.string()
         .default(""),
 
+    // Resume PDFs are persisted in MongoDB (16 MB BSON document limit),
+    // so the upload cap must stay well below that ceiling.
     MAX_RESUME_SIZE_MB: z.coerce.number()
         .int()
         .min(1)
-        .max(20)
+        .max(10)
         .default(5)
 }).superRefine((config, context) => {
     const hasKeyId = config.RAZORPAY_KEY_ID.length > 0;

@@ -36,6 +36,16 @@ export class ValidationError extends AppError {
     }
 }
 
+export class GoneError extends AppError {
+    constructor(
+        message = "This resource is no longer available.",
+        code = "RESUME_FILE_MISSING"
+    ) {
+        super(message, 410);
+        this.code = code;
+    }
+}
+
 export class InsufficientCreditsError extends AppError {
     constructor(requiredCredits, availableCredits) {
         super("You do not have enough credits to start this AI feature.", 402);

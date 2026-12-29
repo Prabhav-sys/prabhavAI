@@ -21,9 +21,24 @@ const resumeSchema = new mongoose.Schema(
             unique: true
         },
 
+        // Legacy uploads (pre-storage-migration) kept the PDF on the
+        // server's local disk. That filesystem is ephemeral on hosts
+        // such as Render's free tier, so the path may point at a file
+        // that no longer exists. Kept only as a read fallback.
         storagePath: {
             type: String,
-            required: true
+            default: null
+        },
+
+        // The PDF bytes themselves. Stored in MongoDB (which the app
+        // already requires) instead of local disk so uploads survive
+        // restarts, redeploys, and instance spin-downs. `select: false`
+        // keeps the bytes out of every query/response unless a caller
+        // explicitly asks for them with `.select("+fileData")`.
+        fileData: {
+            type: Buffer,
+            select: false,
+            default: null
         },
 
         mimeType: {

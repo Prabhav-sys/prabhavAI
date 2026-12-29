@@ -2,21 +2,48 @@
 import fs from "fs/promises";
 import Resume from "../models/Resume.js";
 import { analyzeResumeWithAI } from "./aiService.service.js";
-import { ConflictError, NotFoundError } from "../utils/errors.js";
+import {
+    ConflictError,
+    GoneError,
+    NotFoundError
+} from "../utils/errors.js";
 import {
     getFeatureCost,
     refundReservation,
     reserveCredits,
     settleReservation
 } from "./credit.service.js";
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
+
+export const RESUME_FILE_MISSING_MESSAGE =
+    "The stored copy of this resume is no longer available (it was saved before persistent resume storage was enabled). Please upload the PDF again — re-analysis is not charged when the file is missing.";
+
+// Resolve the PDF bytes for a stored resume. New uploads keep their
+// bytes in MongoDB (`fileData`); older uploads only have a `storagePath`
+// on the server's local disk, which may no longer exist after the
+// instance restarts/redeploys. Returns null when no copy survives.
+export const loadStoredResumeBytes = async (resume) => {
+    if (resume.fileData && resume.fileData.length > 0) {
+        return Buffer.from(resume.fileData);
+    }
+
+    if (resume.storagePath) {
+        try {
+            return await fs.readFile(resume.storagePath);
+        } catch (error) {
+            if (error.code !== "ENOENT") throw error;
+        }
+    }
+
+    return null;
+};
 
 export const processResume = async ({ file, firebaseUid, idempotencyKey }) => {
     const resume = await Resume.create({
         firebaseUid,
         originalName: file.originalname,
-        storedName: file.filename,
-        storagePath: file.path,
+        storedName: `${randomUUID()}.pdf`,
+        fileData: file.buffer,
         size: file.size,
         status: "PROCESSING"
     });
@@ -41,7 +68,7 @@ export const processResume = async ({ file, firebaseUid, idempotencyKey }) => {
     let result;
     try {
         result = await analyzeResumeWithAI({
-            filePath: file.path,
+            fileBuffer: file.buffer,
             firebaseUid,
             resumeId: resume._id.toString()
         });
@@ -70,6 +97,8 @@ export const processResume = async ({ file, firebaseUid, idempotencyKey }) => {
             capturedCredits: getFeatureCost("RESUME_ANALYSIS"),
             description: "Resume analysis completed"
         });
+        // Never send the PDF bytes back to the client.
+        resume.fileData = undefined;
         return resume;
     } catch (error) {
         if (resume.status !== "FAILED") {
@@ -112,13 +141,42 @@ export const reanalyzeResume = async ({
             ]
         },
         { $set: { reanalyzingAt: new Date() } },
-        { new: true }
-    );
+        { returnDocument: "after" }
+    ).select("+fileData");
 
     if (!resume) {
         const ownedResume = await Resume.exists({ _id: resumeId, firebaseUid });
         if (!ownedResume) throw new NotFoundError("Resume not found.");
         throw new ConflictError("This resume is not ready or is already being re-analyzed.");
+    }
+
+    // Resolve the stored PDF before reserving any credits. Resumes
+    // uploaded before persistent storage was enabled only exist on the
+    // server's old local disk and may be gone for good (e.g. after a
+    // Render spin-down); fail with an actionable 410 instead of a 500,
+    // and never charge for a file we cannot read.
+    let fileBuffer;
+    try {
+        fileBuffer = await loadStoredResumeBytes(resume);
+    } catch (error) {
+        await Resume.updateOne(
+            { _id: resume._id, firebaseUid },
+            { $set: { reanalyzingAt: null } }
+        );
+        throw error;
+    }
+
+    if (!fileBuffer) {
+        await Resume.updateOne(
+            { _id: resume._id, firebaseUid },
+            {
+                $set: {
+                    reanalyzingAt: null,
+                    errorMessage: RESUME_FILE_MISSING_MESSAGE
+                }
+            }
+        );
+        throw new GoneError(RESUME_FILE_MISSING_MESSAGE);
     }
 
     const reservationKey = createHash("sha256")
@@ -143,7 +201,7 @@ export const reanalyzeResume = async ({
 
     try {
         const result = await analyzeResumeWithAI({
-            filePath: resume.storagePath,
+            fileBuffer,
             firebaseUid,
             resumeId: resume.aiResumeId || resume._id.toString()
         });
@@ -161,6 +219,8 @@ export const reanalyzeResume = async ({
             capturedCredits: getFeatureCost("RESUME_REANALYSIS"),
             description: "Resume re-analysis completed"
         });
+        // Never send the PDF bytes back to the client.
+        resume.fileData = undefined;
         return resume;
     } catch (error) {
         await Resume.updateOne(
@@ -177,7 +237,7 @@ export const reanalyzeResume = async ({
 
 export const getMyResumes = async (firebaseUid) => {
     return Resume.find({ firebaseUid })
-        .select("-storagePath")
+        .select("-storagePath -fileData")
         .sort({ createdAt: -1 })
         .lean();
 };
@@ -186,7 +246,7 @@ export const getMyResume = async ({ resumeId, firebaseUid }) => {
     const resume = await Resume.findOne({
         _id: resumeId,
         firebaseUid
-    }).select("-storagePath");
+    }).select("-storagePath -fileData");
 
     if (!resume) {
         throw new NotFoundError("Resume not found.");
@@ -215,7 +275,11 @@ export const deleteMyResume = async ({ resumeId, firebaseUid }) => {
         });
     }
 
-    await fs.unlink(resume.storagePath).catch(() => {});
+    // Legacy disk copy, if any. New uploads live in MongoDB (`fileData`)
+    // and are removed together with the resume document below.
+    if (resume.storagePath) {
+        await fs.unlink(resume.storagePath).catch(() => {});
+    }
 
     await resume.deleteOne();
 
