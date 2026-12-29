@@ -63,7 +63,8 @@ export const errorHandler = (err, req, res, next) => {
         return sendError(res, {
             statusCode: err.statusCode,
             message: err.message,
-            errors: err.errors
+            errors: err.errors,
+            code: err.code || null
         });
     }
 

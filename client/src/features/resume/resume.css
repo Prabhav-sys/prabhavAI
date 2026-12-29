@@ -198,6 +198,10 @@
     font-size: 10px;
 }
 
+.resume-error-message {
+    color: var(--color-danger, #b91c1c);
+}
+
 .resume-history-actions {
     display: flex;
     flex-wrap: wrap;

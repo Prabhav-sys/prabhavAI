@@ -21,11 +21,13 @@ export const sendError = (
     {
         statusCode = 500,
         message = "Internal server error",
-        errors = []
+        errors = [],
+        code = null
     } = {}
 ) => {
     return res.status(statusCode).json({
         success: false,
+        ...(code && { code }),
         message,
         errors
     });

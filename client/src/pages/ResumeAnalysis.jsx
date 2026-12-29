@@ -158,6 +158,15 @@ function ResumeAnalysis() {
                     "error"
                 );
                 navigate("/credits");
+            } else if (error.response?.status === 410) {
+                // Stored PDF is gone (pre-persistent-storage upload).
+                // Refresh so the explanation saved on the resume shows
+                // in the list; no credits were charged.
+                showNotification(
+                    error.response?.data?.message || "Resume re-analysis failed.",
+                    "error"
+                );
+                loadResumes().then(setResumes).catch(() => {});
             } else {
                 showNotification(
                     error.response?.data?.message || "Resume re-analysis failed. Reserved credits are refunded if AI processing fails.",
@@ -301,6 +310,9 @@ function ResumeAnalysis() {
                             <div>
                                 <strong>{resume.originalName}</strong>
                                 <p>Status: {resume.status}</p>
+                                {resume.errorMessage && (
+                                    <p className="resume-error-message">{resume.errorMessage}</p>
+                                )}
                                 <small>{new Date(resume.createdAt).toLocaleString()}</small>
                             </div>
                             {resume.status === "COMPLETED" && (

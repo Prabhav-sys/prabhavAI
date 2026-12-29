@@ -1,27 +1,16 @@
 
 import multer from "multer";
 import path from "path";
-import fs from "fs";
-import { randomUUID } from "crypto";
 import env from "../config/env.js";
 import AppError from "../utils/AppError.js";
 
-const uploadDirectory = path.resolve("private", "resumes");
-
-fs.mkdirSync(uploadDirectory, { recursive: true });
-
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        cb(null, uploadDirectory);
-    },
-
-    filename: (req, file, cb) => {
-        cb(null, `${randomUUID()}.pdf`);
-    }
-});
-
+// Keep the upload in memory (`req.file.buffer`) instead of writing it to
+// local disk. Hosts such as Render's free tier have an ephemeral
+// filesystem that is wiped on spin-down/redeploy, which silently lost
+// previously uploaded resumes. The buffer is persisted in MongoDB by
+// the resume service (see `Resume.fileData`).
 const upload = multer({
-    storage,
+    storage: multer.memoryStorage(),
 
     limits: {
         fileSize: env.maxResumeSizeMb * 1024 * 1024,

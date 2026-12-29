@@ -1,20 +1,26 @@
 
-import fs from "fs/promises";
 import env from "../config/env.js";
 import AppError from "../utils/AppError.js";
 
 const AI_TIMEOUT_MS = 120000;
 
 export const analyzeResumeWithAI = async ({
-    filePath,
+    fileBuffer,
     firebaseUid,
     resumeId
 }) => {
-    const fileBuffer = await fs.readFile(filePath);
+    if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
+        const error = new AppError(
+            "The stored copy of this resume is no longer available. Please upload the PDF again.",
+            410
+        );
+        error.code = "RESUME_FILE_MISSING";
+        throw error;
+    }
 
     // Validate the PDF file signature.
     if (!fileBuffer.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
-        throw new Error("Invalid PDF file signature.");
+        throw new AppError("The uploaded file is not a valid PDF.", 422);
     }
 
     const formData = new FormData();
@@ -35,27 +41,42 @@ export const analyzeResumeWithAI = async ({
     );
 
     try {
-        const response = await fetch(
-            `${env.aiServiceUrl}/api/v1/resumes/analyze`,
-            {
-                method: "POST",
+        let response;
+        try {
+            response = await fetch(
+                `${env.aiServiceUrl}/api/v1/resumes/analyze`,
+                {
+                    method: "POST",
 
-                headers: {
-                    "X-Internal-API-Key": env.aiServiceApiKey,
-                    "X-User-ID": firebaseUid
-                },
+                    headers: {
+                        "X-Internal-API-Key": env.aiServiceApiKey,
+                        "X-User-ID": firebaseUid
+                    },
 
-                body: formData,
-                signal: controller.signal
-            }
-        );
+                    body: formData,
+                    signal: controller.signal
+                }
+            );
+        } catch (error) {
+            const serviceError = new AppError(
+                "AI resume analysis service is unavailable. Please try again.",
+                502
+            );
+            serviceError.cause = error;
+            throw serviceError;
+        }
 
         const result = await response.json().catch(() => null);
 
         if (!response.ok) {
-            throw new Error(
+            const error = new AppError(
+                "AI resume analysis failed. Please try again.",
+                502
+            );
+            error.cause = new Error(
                 result?.detail || "AI resume analysis failed."
             );
+            throw error;
         }
 
         return result;
@@ -133,7 +154,10 @@ export const deleteResumeIndex = async ({
     );
 
     if (!response.ok) {
-        throw new Error("Could not delete the resume vector index.");
+        throw new AppError(
+            "Could not delete the resume vector index.",
+            502
+        );
     }
 
     return response.json();

@@ -1,5 +1,4 @@
 
-import fs from "fs/promises";
 import {
     processResume,
     reanalyzeResume,
@@ -44,7 +43,6 @@ export const uploadResumeController = async (req, res, next) => {
 
         const idempotencyKey = req.get("Idempotency-Key");
         if (!idempotencyKey || idempotencyKey.length < 16 || idempotencyKey.length > 128) {
-            await fs.unlink(req.file.path).catch(() => {});
             return res.status(400).json({
                 success: false,
                 message: "A valid Idempotency-Key header is required."
@@ -64,10 +62,6 @@ export const uploadResumeController = async (req, res, next) => {
         });
 
     } catch (error) {
-        if (req.file?.path) {
-            await fs.unlink(req.file.path).catch(() => {});
-        }
-
         next(error);
     }
 };
